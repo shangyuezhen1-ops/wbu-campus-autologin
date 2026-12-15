@@ -1,0 +1,26 @@
+# Python caches & packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Local credentials, runtime logs & debug dumps
+config.json
+*.log
+*.log.*
+.env
+wbu_login_debug/
+
+# Internal collaboration scratch & local desktop shortcut assets
+.collab/
+assets/wbu_emblem.ico
+assets/wbu_emblem.png
+
+# Editors & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
