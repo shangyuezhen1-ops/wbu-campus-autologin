@@ -122,6 +122,13 @@ python -m unittest discover -s tests -v
 
 ---
 
+## 致谢与协作署名
+
+本项目由 **[@shangyuezhen1-ops](https://github.com/shangyuezhen1-ops)** 发起、提出需求并在武汉商学院真实校园网环境中完成验证；代码由 **Antigravity** 与 **OpenAI Codex** 联合设计、分工实现并完成双向交叉审查：
+
+- **Antigravity**：实网门户协议与 FlClash 绕过调研、Win32 底层网络直连与事件监听（`net_win.py`）、DPAPI 安全配置存储（`config_store.py`）、CLI 与 Windows 无窗计划任务安装器（`cli.py` / `wbu_autologin.pyw`）及对应单元测试。
+- **OpenAI Codex**：Win32 边界审查、门户协议状态机与安全防锁号逻辑（`portal.py`）、单实例跨进程守护循环（`daemon.py`）及本地模拟门户测试套件（`test_portal_and_daemon.py`）。
+
 ## 免责声明
 
 本项目仅供个人在已获得授权的武汉商学院校园网账号上学习与自用，请遵守学校信息化管理规定，切勿用于未授权访问、批量登录或任何违规用途。
