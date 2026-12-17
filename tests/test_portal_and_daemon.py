@@ -274,7 +274,8 @@ def simulate(end, outcomes=None, events=(), versions=None):
         return result if isinstance(result, LoginResult) else LoginResult(result)
 
     with patch.multiple(daemon, time=Mock(monotonic=lambda: now), load_config=load,
-                        config_mtime_ns=mtime, _check_network=check):
+                        config_mtime_ns=mtime, _check_network=check,
+                        ensure_wifi_autoconnect=Mock(return_value=())):
         daemon._run_loop(Path("mock.json"), wait, Mock())
     return calls
 
@@ -299,6 +300,26 @@ class DaemonTests(unittest.TestCase):
         configs = {0: CONFIG, 2: None, 5: replace(CONFIG, password="updated", poll_interval_s=2)}
         self.assertEqual(simulate(8, [O.BLOCKED, O.ONLINE, O.ONLINE], [1, 2, 4, 5], configs), [0.3, 5.3, 7.3])
 
+    def test_startup_wifi_autoconnect_hook_respects_config_flag(self):
+        enabled_mock = Mock(return_value=("WHSXY-5G",))
+        with patch.multiple(daemon, time=Mock(monotonic=lambda: 0.0),
+                            load_config=lambda path: CONFIG,
+                            config_mtime_ns=lambda path: 1,
+                            _check_network=lambda cfg, clients: LoginResult(O.ONLINE),
+                            ensure_wifi_autoconnect=enabled_mock):
+            daemon._run_loop(Path("mock.json"), lambda delay: daemon._STOP, Mock())
+        enabled_mock.assert_called_once_with(("whsxy",), connect_if_disconnected=True)
+
+        disabled_mock = Mock(return_value=())
+        disabled_cfg = replace(CONFIG, auto_connect_wifi=False)
+        with patch.multiple(daemon, time=Mock(monotonic=lambda: 0.0),
+                            load_config=lambda path: disabled_cfg,
+                            config_mtime_ns=lambda path: 1,
+                            _check_network=lambda cfg, clients: LoginResult(O.ONLINE),
+                            ensure_wifi_autoconnect=disabled_mock):
+            daemon._run_loop(Path("mock.json"), lambda delay: daemon._STOP, Mock())
+        disabled_mock.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Win32 named objects")
     def test_stale_stop_duplicate_instance_and_cross_process_shutdown(self):
         name = "Local\\WbuTest" + uuid4().hex
@@ -311,7 +332,8 @@ class DaemonTests(unittest.TestCase):
 
         with patch.multiple(daemon, MUTEX_NAME=name, STOP_EVENT_NAME=name + "Stop", get_logger=Mock(),
                             config_mtime_ns=lambda path: 1, load_config=lambda path: CONFIG,
-                            watch_network=lambda wake: nullcontext(), _check_network=check):
+                            watch_network=lambda wake: nullcontext(), _check_network=check,
+                            ensure_wifi_autoconnect=Mock(return_value=())):
             self.assertFalse(daemon.request_stop())
             kernel = daemon._kernel32()
             stale = kernel.CreateEventW(None, True, True, daemon.STOP_EVENT_NAME)

@@ -36,6 +36,8 @@ class AppConfig:
     timeout_s: float = 3.0
     portal_host: str = "sw.wbu.edu.cn"
     poll_interval_s: float = 5.0
+    auto_connect_wifi: bool = True
+    wifi_ssid_prefixes: tuple[str, ...] = ("whsxy",)
 
 
 class LoginOutcome(StrEnum):

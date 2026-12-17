@@ -159,6 +159,12 @@ def _validate_config(config: AppConfig) -> None:
         raise ValueError("poll_interval_s must be positive")
     if not isinstance(config.portal_host, str) or not config.portal_host.strip():
         raise ValueError("portal_host must be a non-empty string")
+    if not isinstance(config.auto_connect_wifi, bool):
+        raise ValueError("auto_connect_wifi must be a boolean")
+    if not isinstance(config.wifi_ssid_prefixes, tuple) or any(
+        not isinstance(p, str) or not p.strip() for p in config.wifi_ssid_prefixes
+    ):
+        raise ValueError("wifi_ssid_prefixes must be a tuple of non-empty strings")
 
 
 def save_config(config: AppConfig, path: Path | None = None) -> None:
@@ -177,6 +183,8 @@ def save_config(config: AppConfig, path: Path | None = None) -> None:
         "timeout_s": float(config.timeout_s),
         "portal_host": config.portal_host.strip(),
         "poll_interval_s": float(config.poll_interval_s),
+        "auto_connect_wifi": bool(config.auto_connect_wifi),
+        "wifi_ssid_prefixes": [p.strip() for p in config.wifi_ssid_prefixes if p.strip()],
     }
     serialized = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
 
@@ -231,6 +239,15 @@ def load_config(path: Path | None = None) -> AppConfig:
     except (TypeError, ValueError) as exc:
         raise ValueError("Numeric config field is invalid") from exc
 
+    raw_auto_wifi = raw.get("auto_connect_wifi", True)
+    if not isinstance(raw_auto_wifi, bool):
+        raise ValueError("Config 'auto_connect_wifi' must be a boolean")
+
+    raw_prefixes = raw.get("wifi_ssid_prefixes", ["whsxy"])
+    if not isinstance(raw_prefixes, list) or any(not isinstance(p, str) for p in raw_prefixes):
+        raise ValueError("Config 'wifi_ssid_prefixes' must be a list of strings")
+    wifi_ssid_prefixes = tuple(p.strip() for p in raw_prefixes if p.strip())
+
     config = AppConfig(
         username=username.strip(),
         password=password,
@@ -239,6 +256,8 @@ def load_config(path: Path | None = None) -> AppConfig:
         timeout_s=timeout_s,
         portal_host=str(raw.get("portal_host", "sw.wbu.edu.cn") or "sw.wbu.edu.cn").strip() or "sw.wbu.edu.cn",
         poll_interval_s=poll_interval_s,
+        auto_connect_wifi=raw_auto_wifi,
+        wifi_ssid_prefixes=wifi_ssid_prefixes,
     )
     _validate_config(config)
     return config

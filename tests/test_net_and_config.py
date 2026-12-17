@@ -30,9 +30,11 @@ from wbu_autologin.config_store import (
 )
 from wbu_autologin.net_win import (
     build_dns_a_query,
+    ensure_wifi_autoconnect,
     get_adapters,
     is_virtual_adapter,
     parse_dns_a_response,
+    parse_wlan_profile_names,
     resolve_a,
     watch_network,
 )
@@ -232,6 +234,85 @@ class TestScheduledTaskXml(unittest.TestCase):
 
         with patch("wbu_autologin.cli.get_adapters", return_value=[]):
             self.assertEqual(_detect_online_defaults(), ("", ""))
+
+
+class TestWifiAutoConnect(unittest.TestCase):
+    def test_parse_wlan_profile_names_english_and_chinese(self) -> None:
+        sample = (
+            "Profiles on interface WLAN:\r\n"
+            "    All User Profile     : WHSXY-5G\r\n"
+            "    Current User Profile : WHSXY\r\n"
+            "    所有用户配置文件 : whsxy-2.4G\r\n"
+            "    当前用户配置文件 ： HomeWiFi\r\n"
+            "    All User Profile     : WHSXY-5G\r\n"
+        )
+        self.assertEqual(
+            parse_wlan_profile_names(sample),
+            ["WHSXY-5G", "WHSXY", "whsxy-2.4G", "HomeWiFi"],
+        )
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only WLAN profile helper")
+    def test_ensure_wifi_autoconnect_updates_matching_profiles_and_connects_only_when_disconnected(self) -> None:
+        import subprocess
+
+        calls: list[list[str]] = []
+
+        def fake_run(args: list[str], **kwargs) -> subprocess.CompletedProcess[bytes]:
+            calls.append(list(args))
+            if args[:3] == ["netsh", "wlan", "show"]:
+                out = (
+                    "    All User Profile     : HomeWiFi\r\n"
+                    "    All User Profile     : WHSXY-5G\r\n"
+                    "    所有用户配置文件 : whsxy\r\n"
+                ).encode("gbk")
+                return subprocess.CompletedProcess(args, 0, stdout=out, stderr=b"")
+            return subprocess.CompletedProcess(args, 0, stdout=b"ok", stderr=b"")
+
+        # Case 1: disconnected -> sets auto on both WHSXY profiles and connects to the top one
+        with (
+            patch("wbu_autologin.net_win.subprocess.run", side_effect=fake_run),
+            patch("wbu_autologin.net_win.get_adapters", return_value=[]),
+        ):
+            updated = ensure_wifi_autoconnect(("whsxy",), connect_if_disconnected=True)
+
+        self.assertEqual(updated, ("WHSXY-5G", "whsxy"))
+        self.assertIn(
+            ["netsh", "wlan", "set", "profileparameter", "name=WHSXY-5G", "connectionmode=auto"],
+            calls,
+        )
+        self.assertIn(
+            ["netsh", "wlan", "set", "profileparameter", "name=whsxy", "connectionmode=auto"],
+            calls,
+        )
+        self.assertIn(["netsh", "wlan", "connect", "name=WHSXY-5G"], calls)
+        self.assertFalse(any("HomeWiFi" in " ".join(c) for c in calls))
+
+        # Case 2: already connected on another adapter -> updates profiles but NEVER forces wlan connect
+        calls.clear()
+        fake_nic = AdapterInfo(if_index=5, local_ip="192.168.1.10", dns_servers=("192.168.1.1",))
+        with (
+            patch("wbu_autologin.net_win.subprocess.run", side_effect=fake_run),
+            patch("wbu_autologin.net_win.get_adapters", return_value=[fake_nic]),
+        ):
+            updated2 = ensure_wifi_autoconnect(("whsxy",), connect_if_disconnected=True)
+
+        self.assertEqual(updated2, ("WHSXY-5G", "whsxy"))
+        self.assertFalse(any(c[:3] == ["netsh", "wlan", "connect"] for c in calls))
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only DPAPI config compatibility")
+    def test_legacy_config_without_wifi_fields_loads_defaults(self) -> None:
+        import base64, json
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "legacy.json"
+            cipher = base64.b64encode(dpapi_protect(b"LegacyPass123")).decode("ascii")
+            cfg_path.write_text(
+                json.dumps({"version": 1, "username": "20260001", "password_dpapi": cipher}),
+                encoding="utf-8",
+            )
+            loaded = load_config(cfg_path)
+            self.assertTrue(loaded.auto_connect_wifi)
+            self.assertEqual(loaded.wifi_ssid_prefixes, ("whsxy",))
 
 
 if __name__ == "__main__":

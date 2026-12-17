@@ -21,7 +21,7 @@ from .config_store import (
     load_config,
     save_config,
 )
-from .net_win import get_adapters
+from .net_win import ensure_wifi_autoconnect, get_adapters
 
 TASK_NAME = "WbuCampusAutoLogin"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -343,6 +343,16 @@ def install_startup(config_path: Path | None = None, *, start_now: bool = True) 
         ok, msg = start_background_daemon(config_path=resolved_cfg)
         print(msg)
         return 0 if ok else 1
+
+    try:
+        cfg_for_wifi = load_config(resolved_cfg)
+        prefixes = cfg_for_wifi.wifi_ssid_prefixes if cfg_for_wifi.auto_connect_wifi else ()
+    except Exception:
+        prefixes = ("whsxy",)
+    if prefixes:
+        updated = ensure_wifi_autoconnect(prefixes, connect_if_disconnected=False)
+        if updated:
+            print(f"已开启校园 Wi-Fi 自动连接: {', '.join(updated)}")
     return 0
 
 
@@ -419,7 +429,10 @@ def cmd_status(config_path: Path | None) -> int:
         try:
             cfg = load_config(cfg_path)
             portal_host = cfg.portal_host
-            print(f"账号配置:   已配置 (用户: {cfg.username}, ISP: {cfg.isp}, 轮询: {cfg.poll_interval_s}s)")
+            print(
+                f"账号配置:   已配置 (用户: {cfg.username}, ISP: {cfg.isp}, 轮询: {cfg.poll_interval_s}s, "
+                f"Wi-Fi自动连接: {'开启' if cfg.auto_connect_wifi else '关闭'})"
+            )
         except Exception as exc:
             print(f"账号配置:   读取异常 ({exc})")
     else:

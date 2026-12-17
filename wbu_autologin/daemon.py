@@ -14,7 +14,7 @@ import time
 
 from . import AdapterInfo, AppConfig, LoginOutcome, LoginResult
 from .config_store import config_mtime_ns, get_logger, load_config
-from .net_win import get_adapters, watch_network
+from .net_win import ensure_wifi_autoconnect, get_adapters, watch_network
 from .portal import PortalClient
 
 __all__ = ["MUTEX_NAME", "STOP_EVENT_NAME", "is_daemon_running", "request_stop", "run_daemon"]
@@ -137,6 +137,19 @@ def _run_loop(
                 previous_result = None
                 deadline = time.monotonic() + _DEBOUNCE
                 logger.info("Configuration loaded.")
+                if config.auto_connect_wifi and config.wifi_ssid_prefixes:
+                    try:
+                        updated_wifi = ensure_wifi_autoconnect(
+                            config.wifi_ssid_prefixes,
+                            connect_if_disconnected=True,
+                        )
+                        if updated_wifi:
+                            logger.info(
+                                "Wi-Fi auto-connect enabled for: %s",
+                                ", ".join(updated_wifi),
+                            )
+                    except OSError:
+                        pass
 
         delay = max(0.0, deadline - time.monotonic())
         event = wait(min(delay, 1.0))

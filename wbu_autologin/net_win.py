@@ -8,9 +8,11 @@ from ctypes import wintypes
 import http.client
 import ipaddress
 import os
+import re
 import secrets
 import socket
 import struct
+import subprocess
 import threading
 import time
 from typing import Callable, Iterator
@@ -26,6 +28,8 @@ __all__ = [
     "get_adapters",
     "resolve_a",
     "watch_network",
+    "parse_wlan_profile_names",
+    "ensure_wifi_autoconnect",
 ]
 
 # Winsock IPPROTO_IP option: force IPv4 egress through a specific interface index (network byte order)
@@ -630,3 +634,104 @@ def watch_network(wake: Callable[[], None]) -> Iterator[None]:
         # Never close notify_handle per Win32 NotifyAddrChange documentation.
         kernel32.CloseHandle(stop_event)
         kernel32.CloseHandle(addr_event)
+
+
+_CREATE_NO_WINDOW = 0x08000000
+_WLAN_PROFILE_LINE_RE = re.compile(
+    r"^\s*(?:All User Profile|Current User Profile|所有用户配置文件|当前用户配置文件)\s*[:：]\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _decode_netsh_bytes(data: bytes) -> str:
+    if not data:
+        return ""
+    for enc in ("utf-8", "mbcs", "gbk"):
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def parse_wlan_profile_names(output: str) -> list[str]:
+    """Extract saved WLAN profile names from English or Chinese `netsh wlan show profiles` output."""
+    profiles: list[str] = []
+    seen: set[str] = set()
+    for line in output.splitlines():
+        match = _WLAN_PROFILE_LINE_RE.match(line)
+        if not match:
+            continue
+        name = match.group(1).strip()
+        if name and name not in seen:
+            seen.add(name)
+            profiles.append(name)
+    return profiles
+
+
+def ensure_wifi_autoconnect(
+    prefixes: tuple[str, ...] = ("whsxy",),
+    *,
+    connect_if_disconnected: bool = False,
+) -> tuple[str, ...]:
+    """Ensure saved Windows WLAN profiles matching `prefixes` use automatic connection mode.
+
+    Runs silently with CREATE_NO_WINDOW and never interrupts an already-connected adapter.
+    When `connect_if_disconnected=True` and no physical adapter is currently active,
+    triggers a silent `netsh wlan connect` for the highest-priority matching profile.
+    """
+    if os.name != "nt":
+        return ()
+
+    normalized = tuple(p.strip().lower() for p in prefixes if p and p.strip())
+    if not normalized:
+        return ()
+
+    try:
+        listed = subprocess.run(
+            ["netsh", "wlan", "show", "profiles"],
+            capture_output=True,
+            creationflags=_CREATE_NO_WINDOW,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ()
+
+    if listed.returncode != 0:
+        return ()
+
+    all_profiles = parse_wlan_profile_names(_decode_netsh_bytes(listed.stdout))
+    matched = [
+        name for name in all_profiles
+        if any(name.lower().startswith(prefix) for prefix in normalized)
+    ]
+    if not matched:
+        return ()
+
+    updated: list[str] = []
+    for name in matched:
+        try:
+            res = subprocess.run(
+                ["netsh", "wlan", "set", "profileparameter", f"name={name}", "connectionmode=auto"],
+                capture_output=True,
+                creationflags=_CREATE_NO_WINDOW,
+                timeout=10,
+            )
+            if res.returncode == 0:
+                updated.append(name)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+
+    if connect_if_disconnected and updated:
+        try:
+            if not get_adapters():
+                subprocess.run(
+                    ["netsh", "wlan", "connect", f"name={updated[0]}"],
+                    capture_output=True,
+                    creationflags=_CREATE_NO_WINDOW,
+                    timeout=10,
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    return tuple(updated)
